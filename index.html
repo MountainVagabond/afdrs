@@ -270,8 +270,8 @@
   <select id="base">
     <option value="satlab">Satellite + place names (Esri)</option>
     <option value="street">Streets (Esri)</option>
-    <option value="carto">Streets (CARTO)</option>
-    <option value="light">Light (CARTO)</option>
+    <option value="carto">Streets (OpenStreetMap)</option>
+    <option value="light">Light grey (Esri)</option>
     <option value="topo">Topographic (Esri)</option>
     <option value="sat">Esri satellite</option>
   </select>
@@ -362,6 +362,21 @@ const archiveError = code => code == 401 ? 'The access key was rejected — chec
   : code == 403 ? 'GitHub refused the request (too many requests without a key, or the key lacks access).'
   : /^net:/.test(code) ? `Couldn’t reach GitHub — check the phone has signal, then try again. (${String(code).slice(5)})`
   : `Something went wrong reading the archive (${code}).`;
+// Valid date of each archived map image, read from the date TFS prints on it (fdr_archive/map_dates.json,
+// written by the collector). Capture date + N is usually right but not always: captures made overnight,
+// before TFS's morning refresh, still hold the previous evening's set. Missing file/entry = fall back to capture + N.
+let mapDates = null, mapDatesJob = null;
+function loadMapDates(force){
+  const base = repoBase(); if(!base) return Promise.resolve(null);
+  if(mapDatesJob && !force) return mapDatesJob;
+  mapDatesJob = ghFetch(`${base}/map_dates.json`).then(r => r.json()).then(j => (mapDates = j)).catch(() => (mapDates = mapDates || null));
+  return mapDatesJob;
+}
+const fmtShortDate = d => new Date(d + 'T12:00:00').toLocaleDateString('en-AU', {weekday:'short', day:'numeric', month:'short'});
+function mapValid(cap, f){
+  const v = mapDates && mapDates[`${cap}/${f}`]; if(v) return v;
+  const n = +((f.match(/_Day(\d)\.png$/) || [])[1]); return isNaN(n) ? null : addDays(cap, n);
+}
 function archiveFile(d){
   // newest file for Day d whose issue stamp is not after the chosen issue time (unchanged images aren't re-saved)
   const date = $('date').value, run = $('run').value, list = index && index[date] && index[date][`Day${d}.png`] || [];
@@ -377,6 +392,7 @@ async function loadIndex(){
   statusEl.textContent = 'Reading archive index…';
   try {
     index = await (await ghFetch(`${base}/index.json`)).json();
+    loadMapDates();
   } catch(e){ statusEl.innerHTML = `<b style="color:#c8102e">Couldn’t read the archive.</b> ${archiveError(e.message)}`; index = null; return; }
   ls.set(RKEY, $('repo').value.trim()); ls.set(TKEY, $('token').value.trim());
   const dates = Object.keys(index).sort().reverse();
@@ -450,8 +466,12 @@ const bases = {
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',{maxZoom:19})
   ]),
   street: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'© Esri'}),
-  carto: L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',attribution:'© OpenStreetMap contributors © CARTO'}),
-  light: L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',attribution:'© OpenStreetMap contributors © CARTO'}),
+  // CARTO's tiles now need an API key (seen Dec 2026), so these two slots keep their keys but use keyless maps
+  carto: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}),
+  light: L.layerGroup([
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,maxNativeZoom:16,attribution:'© Esri'}),
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,maxNativeZoom:16})
+  ]),
   topo: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'© Esri'}),
   sat: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'© Esri'})
 };
@@ -615,7 +635,8 @@ function loadDay(d){
   statusEl.textContent = 'Loading…';
   const url = SRC(d), img = new Image();
   if(!url){ statusEl.textContent = source === 'archive' && index ? `No Day ${d} image archived for ${$('date').value}.` : 'Enter the archive address (GitHub user/repo).'; return; }
-  const label = source === 'archive' ? `Archive: issued ${$('date').value} ${$('run').options[$('run').selectedIndex]?.text || ''}, Day ${d}.` : 'Live overlay loaded.';
+  const af = source === 'archive' ? archiveFile(d) : null, vd = af ? mapValid($('date').value, af) : null;
+  const label = source === 'archive' ? `Archive: issued ${$('date').value} ${$('run').options[$('run').selectedIndex]?.text || ''}, Day ${d}${vd ? ` (map for ${fmtShortDate(vd)})` : ''}.` : 'Live overlay loaded.';
   if(source === 'archive'){
     // fetched as a blob, so the image counts as same-origin and the coastline outline works
     ghFetch(url).then(r => r.blob()).then(b => {
@@ -903,7 +924,10 @@ async function borrowSample(d){
   if(seq === borrowSeq){ borrowing = false; refreshPins(); }
 }
 const dayLabel = () => { const b = $('days').querySelector('.on'); const t = b ? b.textContent : 'Today';
-  return source === 'archive' && $('date').value ? `${t}, issued ${$('date').value}` : t; };
+  if(!(source === 'archive' && $('date').value)) return t;
+  const n = [...$('days').querySelectorAll('button')].findIndex(x => x.classList.contains('on')), af = n >= 0 ? archiveFile(n) : null;
+  const vd = af ? mapValid($('date').value, af) : null;
+  return `${t}, issued ${$('date').value}${vd ? `, map for ${fmtShortDate(vd)}` : ''}`; };
 
 // Coordinates as text, shared by pins, my location and traced areas.
 // The bold digits are the 8-figure grid reference (10 m): easting digits 2–5 and northing digits 3–6.
@@ -1687,7 +1711,16 @@ async function flMapImages(){
   if(flImgs.byDate && Date.now() - flImgs.t < 15*60*1000) return flImgs.byDate;
   const base = repoBase(); if(!base) throw new Error('nokey');
   const idx = await (await ghFetch(`${base}/index.json`)).json(), today = hobartNow().slice(0, 10), out = {};
-  for(let k = 0; k < 4; k++){
+  await loadMapDates(true);
+  const all = [];                                                    // every archived map: capture date, file, valid date
+  for(const [cap, files] of Object.entries(idx)) for(let n = 0; n < 4; n++)
+    for(const f of (files[`Day${n}.png`] || [])) all.push({cap, f, v: mapValid(cap, f)});
+  all.sort((a, b) => (a.f < b.f ? -1 : 1));                          // file names start with the capture date and time
+  for(let k = 0; mapDates && k < 4; k++){                            // newest capture whose printed date is the target
+    const target = addDays(today, k), hit = all.filter(o => o.v === target).pop();
+    if(hit) out[target] = {cap: hit.cap, f: hit.f};
+  }
+  for(let k = 0; !mapDates && k < 4; k++){
     const target = addDays(today, k);
     for(let n = 0; n < 4; n++){                                    // newest forecast of that date: captured target-n, image Day n
       const cap = addDays(target, -n); if(cap > today) continue;
