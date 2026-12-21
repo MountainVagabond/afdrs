@@ -2160,7 +2160,7 @@ fcSheet.addEventListener('click', e => { if(e.target.id === 'fckeysave' && $('st
 const XAREAKEY = 'afdrsExportAreas', XOPTKEY = 'afdrsExportOpts';
 const XDEFAULT = [{id: 'hobart-kingston', name: 'Hobart & Kingston', s: -43.085, w: 147.10, n: -42.743, e: 147.43}];
 let xAreas = ls.get(XAREAKEY); if(!Array.isArray(xAreas)) xAreas = XDEFAULT.slice();
-let xOpts = Object.assign({stations: false, pins: false, shapes: false, sel: xAreas[0] && xAreas[0].id}, ls.get(XOPTKEY) || {});
+let xOpts = Object.assign({stations: false, pins: false, shapes: false, strength: 30, sel: xAreas[0] && xAreas[0].id}, ls.get(XOPTKEY) || {});
 let xNew = null, xBusy = false, xResult = null, xRect = null;
 const xSave = () => { ls.set(XAREAKEY, xAreas); ls.set(XOPTKEY, xOpts); };
 const XMAX_AREA = 15.5e6, XTARGET = 4000;                     // pixels: under iPhone Safari's canvas limit; ~4000 px on the long side
@@ -2189,7 +2189,10 @@ function xRender(){
     <label class="ck"><input type="checkbox" id="xst" ${xOpts.stations ? 'checked' : ''}> Weather stations</label>
     <label class="ck"><input type="checkbox" id="xpi" ${xOpts.pins ? 'checked' : ''}> Pins</label>
     <label class="ck"><input type="checkbox" id="xsh" ${xOpts.shapes ? 'checked' : ''}> Traced areas</label>
-    <div class="note">Uses what the map shows now: <b>${esc(day)}</b>${source === 'archive' ? `, issued ${esc($('date').value)} ${esc($('run').options[$('run').selectedIndex]?.text || '')}` : ' (Live)'}, ${esc($('base').options[$('base').selectedIndex].text)}, overlay ${Math.round(opacity*100)}%.</div>
+    <h3>Rating colour strength <span id="xstv">${xOpts.strength}%</span></h3>
+    <input type="range" id="xstr" min="10" max="80" step="5" value="${xOpts.strength}" style="width:100%" aria-label="Rating colour strength">
+    <div class="note">Colours are blended so roads, names and terrain stay readable through them.</div>
+    <div class="note">Uses what the map shows now: <b>${esc(day)}</b>${source === 'archive' ? `, issued ${esc($('date').value)} ${esc($('run').options[$('run').selectedIndex]?.text || '')}` : ' (Live)'}, ${esc($('base').options[$('base').selectedIndex].text)}.</div>
     <div class="row"><button type="button" class="act pri" data-act="go" ${sel && !xBusy ? '' : 'disabled'}>${xBusy ? 'Working…' : sel ? `Make image of “${esc(sel.name)}”` : 'Choose an area first'}</button></div>
     <div id="xprog" class="note" aria-live="polite"></div>
     <div id="xres"></div>
@@ -2218,7 +2221,9 @@ document.addEventListener('click', e => {
   if(act === 'go'){ xMake(); return; }
   if(act === 'share'){ xShare(); return; }
 });
+document.addEventListener('input', e => { if(e.target.id === 'xstr'){ xOpts.strength = +e.target.value; $('xstv').textContent = xOpts.strength + '%'; } });
 document.addEventListener('change', e => {
+  if(e.target.id === 'xstr'){ xResult = null; xSave(); $('xres').innerHTML = ''; return; }
   const k = {xst: 'stations', xpi: 'pins', xsh: 'shapes'}[e.target.id];
   if(k){ xOpts[k] = e.target.checked; xResult = null; xSave(); $('xres').innerHTML = ''; }
 });
@@ -2256,7 +2261,7 @@ $('map').addEventListener('pointerup', e => {
 /* The overlay image to draw: the one on screen if the browser lets us copy it; in Live mode TFS doesn't, so the
    archive's newest copy whose printed date is the day shown is used instead (needs the access key). */
 async function xOverlay(){
-  if(srcImg && !srcBlend && rawImg) return {img: keyed(rawImg, true), raw: rawImg, note: ''};   // no coastline outline: at export detail it would be a thick blocky line
+  if(srcImg && !srcBlend && rawImg) return {img: xClean(rawImg), raw: rawImg, note: ''};
   const base = repoBase(); if(!base || !cleanKey($('token').value)) throw new Error('In Live mode the export copies the map from the archive, which needs the access key.');
   const idx = await (await ghFetch(`${base}/index.json`)).json(); await loadMapDates(true);
   const target = addDays(hobartNow().slice(0, 10), day), all = [];
@@ -2264,7 +2269,44 @@ async function xOverlay(){
   all.sort((a, b) => (a.f < b.f ? -1 : 1)); const hit = all.pop();
   if(!hit) throw new Error(`The archive has no map for ${fmtShortDate(target)} yet.`);
   const blob = await (await ghFetch(`${base}/${hit.cap}/${hit.f}`)).blob(), img = new Image(); img.src = URL.createObjectURL(blob); await img.decode();
-  return {img: keyed(img, true), raw: img, note: `TFS map captured ${hit.f.slice(8,10)}/${hit.f.slice(5,7)} ${hit.f.slice(11,13)}:${hit.f.slice(13,15)} (archive copy)`};
+  return {img: xClean(img), raw: img, note: `TFS map captured ${hit.f.slice(8,10)}/${hit.f.slice(5,7)} ${hit.f.slice(11,13)}:${hit.f.slice(13,15)} (archive copy)`};
+}
+/* The TFS image cleaned for export: every pixel becomes a solid rating colour or clear. Its grey district-boundary
+   line and blended pixels at cell edges and the coast would otherwise show up as lines and specks at export detail,
+   so line pixels take the rating most common around them. No rating and the sea are clear, as on screen. */
+const xCleanCache = new WeakMap();
+function xClean(raw){
+  if(xCleanCache.has(raw)) return xCleanCache.get(raw);
+  const W = raw.naturalWidth || raw.width, H = raw.naturalHeight || raw.height;
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d', {willReadFrequently: true}); x.drawImage(raw, 0, 0);
+  const id = x.getImageData(0, 0, W, H), p = id.data, cls = new Int8Array(W * H);         // -1 clear, 0–3 rating, -2 line
+  const PAL = [[100,191,48],[255,224,51],[245,130,32],[177,26,26],[255,255,255],[225,225,225]];   // last two: no rating, sea
+  for(let k = 0, i = 0; k < W * H; k++, i += 4){
+    const r = p[i], gg = p[i+1], b = p[i+2], mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+    if(p[i+3] < 128){ cls[k] = -1; continue; }
+    if(mx - mn < 40){ cls[k] = mx >= 200 ? -1 : -2; continue; }                          // greys: clear, or a dark line
+    let best = 0, bd = Infinity;
+    for(let j = 0; j < PAL.length; j++){ const d = (r-PAL[j][0])**2 + (gg-PAL[j][1])**2 + (b-PAL[j][2])**2; if(d < bd){ bd = d; best = j; } }
+    cls[k] = best < 4 ? best : -1;
+  }
+  const out = cls.slice();
+  for(let y = 0; y < H; y++) for(let X = 0; X < W; X++){
+    const k = y * W + X; if(cls[k] !== -2) continue;
+    const votes = [0, 0, 0, 0, 0];                                                         // clear, Moderate … Catastrophic
+    for(let dy = -3; dy <= 3; dy++) for(let dx = -3; dx <= 3; dx++){
+      const yy = y + dy, xx = X + dx; if(yy < 0 || yy >= H || xx < 0 || xx >= W) continue;
+      const v = cls[yy * W + xx]; if(v !== -2) votes[v + 1]++;
+    }
+    let best = 0; for(let j = 1; j < 5; j++) if(votes[j] > votes[best]) best = j;
+    out[k] = best - 1;
+  }
+  for(let k = 0, i = 0; k < W * H; k++, i += 4){
+    const v = out[k];
+    if(v < 0){ p[i+3] = 0; continue; }
+    p[i] = PAL[v][0]; p[i+1] = PAL[v][1]; p[i+2] = PAL[v][2]; p[i+3] = 255;
+  }
+  x.putImageData(id, 0, 0); xCleanCache.set(raw, c); return c;
 }
 function xTileSources(){                                           // [{url, maxNative}] for the current basemap, bottom first
   const b = bases[$('base').value], layers = b.getLayers ? b.getLayers() : [b];
@@ -2306,7 +2348,7 @@ async function xMake(){
     prog('Drawing the fire danger ratings…');
     const img = ov.img, sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height, n = mesh.n;
     const D = mesh.nodes.map(([la, lo]) => toPx(la, lo)), S = mesh.nodes.map((_, i) => [(i % n) / (n - 1) * sw, Math.floor(i / n) / (n - 1) * sh]);
-    g.save(); g.globalAlpha = opacity; g.imageSmoothingEnabled = false;
+    g.save(); g.globalAlpha = xOpts.strength / 100; g.globalCompositeOperation = 'multiply'; g.imageSmoothingEnabled = false;
     for(const [a, b, c] of triangles(mesh)){
       const [x0, y0] = S[a], [x1, y1] = S[b], [x2, y2] = S[c], [u0, v0] = D[a], [u1, v1] = D[b], [u2, v2] = D[c];
       if(Math.max(u0, u1, u2) < 0 || Math.min(u0, u1, u2) > W || Math.max(v0, v1, v2) < 0 || Math.min(v0, v1, v2) > H) continue;
