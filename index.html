@@ -2322,6 +2322,60 @@ function xClean(raw){
   }
   x.putImageData(id, 0, 0); xCleanCache.set(raw, c); return c;
 }
+/* Square up the cells. The BoM ratings are on a latitude/longitude grid of about 0.02° (1.6 × 2.2 km here); TFS
+   reprojects them to MGA for its picture and we project that back, so cell edges come out wobbling by a pixel or two
+   with slivers of the neighbouring rating. In the export (Web Mercator) lines of longitude are vertical and lines of
+   latitude horizontal, so the grid is a set of straight rows and columns: fit their spacing and offset to where the
+   colour changes actually are, then fill each grid cell with its most common rating. */
+function xSnap(og, W, H, lonAt, latAt){
+  const id = og.getImageData(0, 0, W, H), p = id.data, cls = new Int8Array(W * H);
+  const PAL = [[100,191,48],[255,224,51],[245,130,32],[177,26,26]];
+  for(let k = 0, i = 0; k < W * H; k++, i += 4){
+    if(p[i+3] < 128){ cls[k] = -1; continue; }
+    let best = 0, bd = Infinity;
+    for(let j = 0; j < 4; j++){ const d = (p[i]-PAL[j][0])**2 + (p[i+1]-PAL[j][1])**2 + (p[i+2]-PAL[j][2])**2; if(d < bd){ bd = d; best = j; } }
+    cls[k] = best;
+  }
+  // colour changes between column x and x+1 (cx[x]) and row y and y+1 (cy[y])
+  const cx = new Float64Array(W), cy = new Float64Array(H);
+  for(let y = 0; y < H; y++){ const r = y * W; for(let x = 0; x < W - 1; x++) if(cls[r + x] !== cls[r + x + 1]) cx[x]++; }
+  for(let y = 0; y < H - 1; y++){ const r = y * W; for(let x = 0; x < W; x++) if(cls[r + x] !== cls[r + W + x]) cy[y]++; }
+  const lons = Float64Array.from({length: W + 1}, (_, x) => lonAt(x)), lats = Float64Array.from({length: H + 1}, (_, y) => latAt(y));
+  // fit lines v = off + k·P to the change counts; returns the pixel positions of the lines
+  const fit = (vals, cnt, n) => {
+    const v0 = vals[0], v1 = vals[n], lo = Math.min(v0, v1), hi = Math.max(v0, v1);
+    // TFS's edges wander by about one of its pixels (~160 m) either side, so count changes in a band around each line
+    const R = Math.max(1, Math.round(0.06 * 0.02 / ((hi - lo) / n))), cum = new Float64Array(n + 1);
+    for(let i = 0; i < n; i++) cum[i+1] = cum[i] + cnt[i];
+    const band = x => cum[Math.min(n, Math.max(0, x + R + 1))] - cum[Math.min(n, Math.max(0, x - R))];
+    const pos = v => { let a = 0, b = n; const up = v1 > v0; while(b - a > 1){ const m = (a + b) >> 1; if((vals[m] < v) === up) a = m; else b = m; } return a + (v - vals[a]) / (vals[a+1] - vals[a] || 1); };
+    let best = {score: 0};
+    for(let P = 0.0194; P <= 0.02061; P += 0.00002) for(let off = 0; off < P; off += 0.00004){
+      let score = 0;
+      for(let v = Math.ceil((lo - off) / P) * P + off; v <= hi; v += P){
+        score += band(Math.round(pos(v)) - 1);
+      }
+      if(score > best.score) best = {score, P, off};
+    }
+    if(!best.P) return null;
+    const lines = []; for(let v = Math.ceil((lo - best.off) / best.P) * best.P + best.off; v <= hi; v += best.P) lines.push(Math.round(pos(v)));
+    return {lines: [...new Set([0, ...lines.filter(x => x > 0 && x < n), n])].sort((a, b) => a - b), score: best.score};
+  };
+  const total = cx.reduce((a, b) => a + b, 0) + cy.reduce((a, b) => a + b, 0);
+  if(total < 50) return;                                                            // one rating everywhere: nothing to square
+  const gx = fit(lons, cx, W), gy = fit(lats, cy, H);
+  if(!gx || !gy || (gx.score + gy.score) < total * 0.6) return;                     // no clear grid found: leave as drawn
+  for(let a = 0; a < gy.lines.length - 1; a++) for(let b = 0; b < gx.lines.length - 1; b++){
+    const y0 = gy.lines[a], y1 = gy.lines[a+1], x0 = gx.lines[b], x1 = gx.lines[b+1];
+    const votes = [0, 0, 0, 0, 0];
+    for(let y = y0; y < y1; y += 2){ const r = y * W; for(let x = x0; x < x1; x += 2) votes[cls[r + x] + 1]++; }
+    let best = 0; for(let j = 1; j < 5; j++) if(votes[j] > votes[best]) best = j;
+    const col = best ? PAL[best - 1] : null;
+    for(let y = y0; y < y1; y++){ let i = (y * W + x0) * 4;
+      for(let x = x0; x < x1; x++, i += 4){ if(col){ p[i] = col[0]; p[i+1] = col[1]; p[i+2] = col[2]; p[i+3] = 255; } else p[i+3] = 0; } }
+  }
+  og.putImageData(id, 0, 0);
+}
 /* Multiply-blend the ratings onto the basemap at strength a. On the street, topographic and light grey maps, water
    (blue pixels) is left untinted, so a 1.5 km cell that straddles the coast stops at the shoreline instead of washing
    over the river or sea. Satellite water isn't reliably blue, so there it's tinted like land. Done in strips to keep
@@ -2393,7 +2447,9 @@ async function xMake(){
       og.save(); og.beginPath(); og.moveTo(...grow(u0, v0)); og.lineTo(...grow(u1, v1)); og.lineTo(...grow(u2, v2)); og.closePath(); og.clip();
       og.setTransform(A, B, C, Dd, u0 - A * x0 - C * y0, v0 - B * x0 - Dd * y0); og.drawImage(img, 0, 0); og.restore();
     }
-    xBlend(g, og, W, H, xOpts.strength / 100, !/^sat/.test($('base').value));
+    prog('Squaring up the 1.5 km cells…'); await new Promise(r => setTimeout(r, 30));
+    xSnap(og, W, H, x => CRS0.pointToLatLng(L.point(nw.x + x / s, nw.y), z).lng, y => CRS0.pointToLatLng(L.point(nw.x, nw.y + y / s), z).lat);
+    xBlend(g, og, W, H, xOpts.strength / 100, false);   // whole cells, water included (Nick's choice, 21 Dec)
     oc.width = oc.height = 0;
     const U0 = Math.max(W, H) / 1000;                              // drawing unit: text and marks scale with the image
     // Optional extras
@@ -2428,7 +2484,7 @@ async function xMake(){
     xNorth(g, W - U0 * 30, H - U0 * 70, U0);
     const made = new Date().toLocaleString('en-AU', {timeZone: 'Australia/Hobart', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit'});
     xBox(g, U0 * 12, H - U0 * 12, [[`Unofficial — Tasmania AFDRS Dashboard (Bootleg/Unofficial). Check TFS for official ratings and warnings.`, 600, 10],
-      [`Ratings: TFS/BoM AFDRS map. ${xCredit()}. Made ${made}.`, 400, 9]], U0, 'left', true);
+      [`Ratings: TFS/BoM AFDRS map. ${xCredit()}. Made ${made} (export v4).`, 400, 9]], U0, 'left', true);
     prog('Saving the image…');
     const blob = await new Promise((res, rej) => { try { cv.toBlob(b => b ? res(b) : rej(new Error('The browser couldn’t make the image (too big for this device?).')), 'image/png'); } catch(e){ rej(e); } });
     const name = xFile(`FDR ${area.name} ${valid || ''} ${dayName}`) + '.png';
