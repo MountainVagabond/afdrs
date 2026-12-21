@@ -207,6 +207,32 @@
   #disc p{margin:0 0 10px}
   #disc button{width:100%;margin-top:6px;font-size:16px;padding:10px 14px;border:1px solid #c8102e;background:#c8102e;color:#fff;border-radius:6px;cursor:pointer;font-weight:600}
   #discbtn{font-size:11px;padding:2px 8px;margin-top:6px;cursor:pointer}
+  /* Export image: modal sheet, area-drawing bar and the box being drawn */
+  #xsheet{position:fixed;inset:0;z-index:9997;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:12px;box-sizing:border-box}
+  #xsheet[hidden]{display:none}
+  #xsheet .card{background:#fff;color:#222;border-radius:10px;padding:16px;width:100%;max-width:440px;max-height:calc(100vh - 24px);overflow:auto;box-shadow:0 4px 20px rgba(0,0,0,.5);font-size:13px;line-height:1.4}
+  #xsheet h2{font-size:17px;margin:0 0 8px}
+  #xsheet h3{font-size:13px;margin:12px 0 4px;color:#444}
+  #xsheet .xarea{display:flex;align-items:center;gap:6px;padding:5px 6px;border:1px solid #ddd;border-radius:6px;margin-bottom:4px;cursor:pointer}
+  #xsheet .xarea.on{border-color:#c8102e;background:#fff3f4}
+  #xsheet .xarea span{flex:1}
+  #xsheet .xarea button{font-size:12px;padding:2px 7px;border:1px solid #bbb;background:#f4f4f4;border-radius:4px;cursor:pointer}
+  #xsheet .row{display:flex;gap:6px;margin-top:6px}
+  #xsheet .row button,#xsheet .act{flex:1;font-size:13px;padding:8px 4px;border:1px solid #bbb;background:#f4f4f4;border-radius:5px;cursor:pointer}
+  #xsheet .row .pri,#xsheet .pri{background:#c8102e;border-color:#c8102e;color:#fff;font-weight:600}
+  #xsheet .row .pri:disabled{opacity:.5}
+  #xsheet input[type=text]{flex:1;font-size:14px;padding:6px;border:1px solid #bbb;border-radius:4px;min-width:0}
+  #xsheet label.ck{display:block;margin:3px 0}
+  #xsheet .note{color:#555;font-size:12px;margin-top:6px}
+  #xsheet .err{color:#c8102e;font-weight:600}
+  #xsheet .prev{margin-top:8px;text-align:center}
+  #xsheet .prev img{max-width:100%;max-height:240px;border:1px solid #ccc;border-radius:4px}
+  #xbtn{width:100%;margin-top:8px;font-size:13px;padding:7px;border:1px solid #c8102e;background:#fff;color:#c8102e;border-radius:5px;cursor:pointer;font-weight:600}
+  #xdraw{position:absolute;z-index:1003;left:50%;top:10px;transform:translateX(-50%);width:min(380px,calc(100vw - 30px));box-sizing:border-box;background:#fff;color:#222;
+         border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,.35);padding:8px 10px;font-size:13px;border-left:5px solid #c8102e;display:flex;gap:8px;align-items:center}
+  #xdraw[hidden]{display:none}
+  #xdraw span{flex:1}#xdraw button{font-size:13px;padding:6px 10px;border:1px solid #bbb;background:#f4f4f4;border-radius:4px;cursor:pointer}
+  #map.xdrawing{cursor:crosshair;touch-action:none}
 </style>
 </head>
 <body class="locked">
@@ -229,6 +255,13 @@
     <button type="button" id="discok">I understand</button>
   </div>
 </div>
+<div id="xsheet" role="dialog" aria-modal="true" aria-labelledby="xsheeth" hidden>
+  <div class="card">
+    <h2 id="xsheeth">📷 Export map image</h2>
+    <div id="xbody"></div>
+  </div>
+</div>
+<div id="xdraw" hidden><span>Drag a box over the area you want.</span><button type="button" id="xdrawcancel">Cancel</button></div>
 <div id="map"></div>
 <div id="results"></div>
 <div id="searchbar">
@@ -321,6 +354,7 @@
   <div id="shapelist" class="small">None yet — tap 👣 and walk the edge.</div>
   <label>Load PNG from file</label>
   <input type="file" id="file" accept="image/png,image/*" style="width:100%;font-size:12px">
+  <button type="button" id="xbtn">📷 Export map image…</button>
   <div class="small" id="status">Loading overlay…</div>
   <div class="small">Images: fire.tas.gov.au (refreshed morning and ~4:30pm). Not for safety decisions — check TFS directly.</div>
   <button type="button" id="discbtn">ⓘ About / disclaimer</button>
@@ -597,7 +631,7 @@ function render(){
 
 const OUTLINE = {magenta:[255,0,255], cyan:[0,255,255], yellow:[255,255,0], red:[255,0,0]};
 let rawImg = null;
-function keyed(img){
+function keyed(img, noOutline){
   const W = img.naturalWidth, H = img.naturalHeight;
   const c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d'); x.drawImage(img,0,0);
@@ -609,7 +643,7 @@ function keyed(img){
     const i=k*4, r=p[i],g=p[i+1],b=p[i+2];
     if(Math.abs(r-g)<12 && Math.abs(g-b)<12 && Math.abs(r-b)<12) p[i+3] = r>200 ? 0 : 120;
   }
-  const col = OUTLINE[$('outline').value];
+  const col = noOutline ? null : OUTLINE[$('outline').value];
   if(col){
     // land pixels touching sea (2 px thick) get the outline colour
     for(let y=0;y<H;y++) for(let X=0;X<W;X++){
@@ -2119,6 +2153,269 @@ $('stations').onchange = e => showStations(e.target.checked);
 { const pref = ls.get(SKEY); if(pref !== false) showStations(true, true); else $('stations').checked = false; }
 // When a key is saved from the forecast panel, load the stations too
 fcSheet.addEventListener('click', e => { if(e.target.id === 'fckeysave' && $('stations').checked && !stData) setTimeout(() => showStations(true), 0); });
+
+/* ---------- Export image: a high-resolution PNG of a chosen area ----------
+   Drawn from scratch (basemap tiles + the TFS image warped with the same mesh as the screen), so controls,
+   popups and — unless ticked — station dots, pins and traced areas never appear. Areas are kept on this device. */
+const XAREAKEY = 'afdrsExportAreas', XOPTKEY = 'afdrsExportOpts';
+const XDEFAULT = [{id: 'hobart-kingston', name: 'Hobart & Kingston', s: -43.085, w: 147.10, n: -42.743, e: 147.43}];
+let xAreas = ls.get(XAREAKEY); if(!Array.isArray(xAreas)) xAreas = XDEFAULT.slice();
+let xOpts = Object.assign({stations: false, pins: false, shapes: false, sel: xAreas[0] && xAreas[0].id}, ls.get(XOPTKEY) || {});
+let xNew = null, xBusy = false, xResult = null, xRect = null;
+const xSave = () => { ls.set(XAREAKEY, xAreas); ls.set(XOPTKEY, xOpts); };
+const XMAX_AREA = 15.5e6, XTARGET = 4000;                     // pixels: under iPhone Safari's canvas limit; ~4000 px on the long side
+const XBASE_CREDIT = {carto: 'Basemap © OpenStreetMap contributors'};
+const xCredit = () => XBASE_CREDIT[$('base').value] || 'Basemap © Esri and its data providers';
+const xSel = () => xAreas.find(a => a.id === xOpts.sel) || null;
+const xFile = s => s.replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim();
+
+function xShow(area){                                          // outline an area on the map
+  if(xRect){ map.removeLayer(xRect); xRect = null; }
+  if(!area) return;
+  xRect = L.rectangle([[area.s, area.w], [area.n, area.e]], {color: '#c8102e', weight: 3, dashArray: '8 6', fill: false, interactive: false}).addTo(map);
+}
+function xOpen(){ $('xsheet').hidden = false; xRender(); }
+function xClose(){ $('xsheet').hidden = true; if(xRect){ map.removeLayer(xRect); xRect = null; } }
+
+function xRender(){
+  const b = $('xbody'), sel = xSel();
+  const list = xAreas.map(a => `<div class="xarea${a.id === xOpts.sel ? ' on' : ''}" data-id="${esc(a.id)}"><input type="radio" name="xa" ${a.id === xOpts.sel ? 'checked' : ''} aria-label="${esc(a.name)}"><span>${esc(a.name)}</span>
+      <button type="button" data-act="show">Show</button><button type="button" data-act="del" title="Delete this area">✕</button></div>`).join('') || '<div class="note">No saved areas yet.</div>';
+  const day = $('days').querySelector('.on')?.textContent || 'Today';
+  b.innerHTML = `<h3>Area</h3>${list}
+    <div class="row"><button type="button" data-act="draw">✏️ Draw a new area</button><button type="button" data-act="view">⛶ Use current view</button></div>
+    ${xNew ? `<div class="row"><input type="text" id="xname" value="${esc(xNew.name)}" maxlength="60" aria-label="Name for the new area"><button type="button" class="pri" data-act="save" style="flex:none;padding:8px 12px">Save area</button></div>` : ''}
+    <h3>Also show</h3>
+    <label class="ck"><input type="checkbox" id="xst" ${xOpts.stations ? 'checked' : ''}> Weather stations</label>
+    <label class="ck"><input type="checkbox" id="xpi" ${xOpts.pins ? 'checked' : ''}> Pins</label>
+    <label class="ck"><input type="checkbox" id="xsh" ${xOpts.shapes ? 'checked' : ''}> Traced areas</label>
+    <div class="note">Uses what the map shows now: <b>${esc(day)}</b>${source === 'archive' ? `, issued ${esc($('date').value)} ${esc($('run').options[$('run').selectedIndex]?.text || '')}` : ' (Live)'}, ${esc($('base').options[$('base').selectedIndex].text)}, overlay ${Math.round(opacity*100)}%.</div>
+    <div class="row"><button type="button" class="act pri" data-act="go" ${sel && !xBusy ? '' : 'disabled'}>${xBusy ? 'Working…' : sel ? `Make image of “${esc(sel.name)}”` : 'Choose an area first'}</button></div>
+    <div id="xprog" class="note" aria-live="polite"></div>
+    <div id="xres"></div>
+    <div class="row"><button type="button" data-act="close">Close</button></div>`;
+  if(xResult) xShowResult();
+}
+
+document.addEventListener('click', e => {
+  if(!e.target.closest('#xsheet .card')){ if(e.target.id === 'xsheet' && !xBusy) xClose(); return; }
+  const btn = e.target.closest('[data-act]'), row = e.target.closest('.xarea');
+  const act = btn && btn.dataset.act;
+  if(row && act !== 'del' && act !== 'show'){ xOpts.sel = row.dataset.id; xResult = null; xSave(); xRender(); return; }
+  if(!act) return;
+  if(act === 'close'){ if(!xBusy) xClose(); return; }
+  if(act === 'show'){ const a = xAreas.find(x => x.id === row.dataset.id); $('xsheet').hidden = true; xShow(a);
+    map.fitBounds([[a.s, a.w], [a.n, a.e]], {padding: [20, 20]}); setTimeout(() => { $('xsheet').hidden = false; }, 2500); return; }
+  if(act === 'del'){ const a = xAreas.find(x => x.id === row.dataset.id);
+    if(!confirm(`Delete the saved area “${a.name}”?`)) return;
+    xAreas = xAreas.filter(x => x !== a); if(xOpts.sel === a.id) xOpts.sel = xAreas[0] && xAreas[0].id; xResult = null; xSave(); xRender(); return; }
+  if(act === 'view'){ const bb = map.getBounds(); xNew = {s: bb.getSouth(), w: bb.getWest(), n: bb.getNorth(), e: bb.getEast(), name: 'New area'}; xShow(xNew); xRender();
+    setTimeout(() => $('xname') && $('xname').select(), 0); return; }
+  if(act === 'draw'){ xDrawStart(); return; }
+  if(act === 'save'){ const name = ($('xname').value || '').trim() || 'New area';
+    const a = {id: Date.now().toString(36), name, s: +xNew.s.toFixed(5), w: +xNew.w.toFixed(5), n: +xNew.n.toFixed(5), e: +xNew.e.toFixed(5)};
+    xAreas.push(a); xOpts.sel = a.id; xNew = null; xResult = null; xSave(); xRender(); return; }
+  if(act === 'go'){ xMake(); return; }
+  if(act === 'share'){ xShare(); return; }
+});
+document.addEventListener('change', e => {
+  const k = {xst: 'stations', xpi: 'pins', xsh: 'shapes'}[e.target.id];
+  if(k){ xOpts[k] = e.target.checked; xResult = null; xSave(); $('xres').innerHTML = ''; }
+});
+$('xbtn').onclick = xOpen;
+
+/* Drawing a new area: drag a box on the map (mouse or finger) */
+let xDrag = null;
+function xDrawStart(){
+  $('xsheet').hidden = true; $('xdraw').hidden = false; $('map').classList.add('xdrawing');
+  map.dragging.disable(); map.touchZoom.disable(); map.boxZoom && map.boxZoom.disable();
+}
+function xDrawEnd(area){
+  $('xdraw').hidden = true; $('map').classList.remove('xdrawing'); map.dragging.enable(); map.touchZoom.enable(); map.boxZoom && map.boxZoom.enable();
+  if(xDrag && xDrag.rect){ map.removeLayer(xDrag.rect); } xDrag = null;
+  if(area){ xNew = Object.assign(area, {name: 'New area'}); xShow(xNew); }
+  $('xsheet').hidden = false; xRender(); if(area) setTimeout(() => $('xname') && $('xname').select(), 0);
+}
+$('xdrawcancel').onclick = () => xDrawEnd(null);
+$('map').addEventListener('pointerdown', e => {
+  if(!$('map').classList.contains('xdrawing') || e.target.closest('.leaflet-control')) return;
+  e.preventDefault(); e.stopPropagation();
+  const a = map.mouseEventToLatLng(e); xDrag = {a, b: a, rect: L.rectangle([a, a], {color: '#c8102e', weight: 3, dashArray: '8 6', fillOpacity: .08, interactive: false}).addTo(map)};
+  try { $('map').setPointerCapture(e.pointerId); } catch(err){}
+}, true);
+$('map').addEventListener('pointermove', e => {
+  if(!xDrag) return; e.preventDefault(); xDrag.b = map.mouseEventToLatLng(e); xDrag.rect.setBounds([xDrag.a, xDrag.b]);
+}, true);
+$('map').addEventListener('pointerup', e => {
+  if(!xDrag) return; e.preventDefault();
+  const pa = map.latLngToContainerPoint(xDrag.a), pb = map.latLngToContainerPoint(xDrag.b);
+  if(Math.abs(pa.x - pb.x) < 20 || Math.abs(pa.y - pb.y) < 20){ map.removeLayer(xDrag.rect); xDrag = null; return; }   // too small: try again
+  const bb = L.latLngBounds(xDrag.a, xDrag.b); xDrawEnd({s: bb.getSouth(), w: bb.getWest(), n: bb.getNorth(), e: bb.getEast()});
+}, true);
+
+/* The overlay image to draw: the one on screen if the browser lets us copy it; in Live mode TFS doesn't, so the
+   archive's newest copy whose printed date is the day shown is used instead (needs the access key). */
+async function xOverlay(){
+  if(srcImg && !srcBlend && rawImg) return {img: keyed(rawImg, true), raw: rawImg, note: ''};   // no coastline outline: at export detail it would be a thick blocky line
+  const base = repoBase(); if(!base || !cleanKey($('token').value)) throw new Error('In Live mode the export copies the map from the archive, which needs the access key.');
+  const idx = await (await ghFetch(`${base}/index.json`)).json(); await loadMapDates(true);
+  const target = addDays(hobartNow().slice(0, 10), day), all = [];
+  for(const [cap, files] of Object.entries(idx)) for(let n = 0; n < 4; n++) for(const f of (files[`Day${n}.png`] || [])) if(mapValid(cap, f) === target) all.push({cap, f});
+  all.sort((a, b) => (a.f < b.f ? -1 : 1)); const hit = all.pop();
+  if(!hit) throw new Error(`The archive has no map for ${fmtShortDate(target)} yet.`);
+  const blob = await (await ghFetch(`${base}/${hit.cap}/${hit.f}`)).blob(), img = new Image(); img.src = URL.createObjectURL(blob); await img.decode();
+  return {img: keyed(img, true), raw: img, note: `TFS map captured ${hit.f.slice(8,10)}/${hit.f.slice(5,7)} ${hit.f.slice(11,13)}:${hit.f.slice(13,15)} (archive copy)`};
+}
+function xTileSources(){                                           // [{url, maxNative}] for the current basemap, bottom first
+  const b = bases[$('base').value], layers = b.getLayers ? b.getLayers() : [b];
+  return layers.map(l => ({url: l._url, maxNative: l.options.maxNativeZoom || l.options.maxZoom || 19}));
+}
+function xLoadTile(url){
+  return new Promise(res => { let tries = 0; const go = () => { const im = new Image(); im.crossOrigin = 'anonymous';
+    im.onload = () => res(im); im.onerror = () => (++tries < 2 ? setTimeout(go, 400) : res(null)); im.src = url; }; go(); });
+}
+async function xMake(){
+  const area = xSel(); if(!area || xBusy) return;
+  xBusy = true; xResult = null; xRender(); const prog = t => { const el = $('xprog'); if(el) el.textContent = t; };
+  try {
+    prog('Getting the fire danger map…');
+    const ov = await xOverlay();
+    // Zoom: the smallest whose pixels give ~4000 px on the long side, then shrink to the size limit if needed
+    const CRS0 = L.CRS.EPSG3857, nw0 = CRS0.latLngToPoint(L.latLng(area.n, area.w), 0), se0 = CRS0.latLngToPoint(L.latLng(area.s, area.e), 0);
+    const long0 = Math.max(se0.x - nw0.x, se0.y - nw0.y);
+    const z = Math.max(5, Math.min(19, Math.ceil(Math.log2(XTARGET / long0))));
+    const nw = CRS0.latLngToPoint(L.latLng(area.n, area.w), z), se = CRS0.latLngToPoint(L.latLng(area.s, area.e), z);
+    const s = Math.min(1, Math.sqrt(XMAX_AREA / ((se.x - nw.x) * (se.y - nw.y))));
+    const W = Math.round((se.x - nw.x) * s), H = Math.round((se.y - nw.y) * s);
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const g = cv.getContext('2d'); g.fillStyle = '#e8e8e8'; g.fillRect(0, 0, W, H);
+    const toPx = (lat, lng) => { const p = CRS0.latLngToPoint(L.latLng(lat, lng), z); return [(p.x - nw.x) * s, (p.y - nw.y) * s]; };
+    // Basemap tiles (each layer at its own native zoom), 6 at a time
+    let failed = 0;
+    for(const src of xTileSources()){
+      const tz = Math.min(z, src.maxNative), k = 2 ** (z - tz), t0 = CRS0.latLngToPoint(L.latLng(area.n, area.w), tz), t1 = CRS0.latLngToPoint(L.latLng(area.s, area.e), tz);
+      const jobs = []; for(let tx = Math.floor(t0.x / 256); tx <= Math.floor(t1.x / 256); tx++) for(let ty = Math.floor(t0.y / 256); ty <= Math.floor(t1.y / 256); ty++) jobs.push([tx, ty]);
+      let done = 0, next = 0;
+      const worker = async () => { while(next < jobs.length){ const [tx, ty] = jobs[next++];
+        const im = await xLoadTile(L.Util.template(src.url, {z: tz, x: tx, y: ty, s: 'a', r: ''}));
+        if(im) g.drawImage(im, (tx * 256 * k - nw.x) * s, (ty * 256 * k - nw.y) * s, 256 * k * s + .5, 256 * k * s + .5); else failed++;
+        prog(`Loading map tiles… ${++done} of ${jobs.length}`); } };
+      await Promise.all(Array.from({length: 6}, worker));
+    }
+    // Fire danger overlay: same triangles as the screen, crisp cells (no smoothing)
+    prog('Drawing the fire danger ratings…');
+    const img = ov.img, sw = img.naturalWidth || img.width, sh = img.naturalHeight || img.height, n = mesh.n;
+    const D = mesh.nodes.map(([la, lo]) => toPx(la, lo)), S = mesh.nodes.map((_, i) => [(i % n) / (n - 1) * sw, Math.floor(i / n) / (n - 1) * sh]);
+    g.save(); g.globalAlpha = opacity; g.imageSmoothingEnabled = false;
+    for(const [a, b, c] of triangles(mesh)){
+      const [x0, y0] = S[a], [x1, y1] = S[b], [x2, y2] = S[c], [u0, v0] = D[a], [u1, v1] = D[b], [u2, v2] = D[c];
+      if(Math.max(u0, u1, u2) < 0 || Math.min(u0, u1, u2) > W || Math.max(v0, v1, v2) < 0 || Math.min(v0, v1, v2) > H) continue;
+      const den = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0); if(!den) continue;
+      const A = ((u1 - u0) * (y2 - y0) - (u2 - u0) * (y1 - y0)) / den, C = ((u2 - u0) * (x1 - x0) - (u1 - u0) * (x2 - x0)) / den;
+      const B = ((v1 - v0) * (y2 - y0) - (v2 - v0) * (y1 - y0)) / den, Dd = ((v2 - v0) * (x1 - x0) - (v1 - v0) * (x2 - x0)) / den;
+      const cx = (u0 + u1 + u2) / 3, cy = (v0 + v1 + v2) / 3, grow = (u, v) => { const dx = u - cx, dy = v - cy, l = Math.hypot(dx, dy) || 1; return [u + dx / l, v + dy / l]; };
+      g.save(); g.beginPath(); g.moveTo(...grow(u0, v0)); g.lineTo(...grow(u1, v1)); g.lineTo(...grow(u2, v2)); g.closePath(); g.clip();
+      g.setTransform(A, B, C, Dd, u0 - A * x0 - C * y0, v0 - B * x0 - Dd * y0); g.drawImage(img, 0, 0); g.restore();
+    }
+    g.restore();
+    const U0 = Math.max(W, H) / 1000;                              // drawing unit: text and marks scale with the image
+    // Optional extras
+    if(xOpts.shapes) for(const sh of shapes){
+      const [col, , txt, cas] = areaCol(sh.col), pts = sh.pts.map(p => toPx(p[0], p[1]));
+      g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(...p) : g.moveTo(...p)); g.closePath();
+      g.globalAlpha = .3; g.fillStyle = col; g.fill(); g.globalAlpha = 1;
+      g.lineJoin = 'round'; g.strokeStyle = cas; g.lineWidth = 3.4 * U0; g.stroke(); g.strokeStyle = col; g.lineWidth = 2 * U0; g.stroke();
+      xLabel(g, toPx(sh.c[0], sh.c[1]), sh.name, U0, col, txt);
+    }
+    if(xOpts.stations && stData) for(const st of [...(stData.bom || []), ...(stData.agency || [])]){
+      const [x, y] = toPx(st.lat, st.lng); if(x < 0 || y < 0 || x > W || y > H) continue;
+      const col = st.kind === 'bom' ? ST_COL.bom : (ST_COL[st.owner] || '#6a1b9a');
+      g.beginPath(); g.arc(x, y, 3.2 * U0, 0, 2 * Math.PI); g.fillStyle = col; g.fill(); g.lineWidth = 1.1 * U0; g.strokeStyle = '#fff'; g.stroke();
+    }
+    if(xOpts.pins) for(const p of pins){
+      const [x, y] = toPx(p.lat, p.lng); if(x < 0 || y < 0 || x > W || y > H) continue;
+      const r = fdrAt(p.lat, p.lng, ov.raw), col = (r && r[2]) || '#1a73e8';
+      g.beginPath(); g.arc(x, y, 4 * U0, 0, 2 * Math.PI); g.fillStyle = col; g.fill(); g.lineWidth = 1.4 * U0; g.strokeStyle = '#000'; g.stroke();
+      xLabel(g, [x, y - 9 * U0], p.name, U0, '#fff', '#111');
+    }
+    // Title, legend, scale bar, north arrow, credits
+    prog('Adding the title and legend…');
+    const valid = source === 'archive' ? mapValid($('date').value, archiveFile(day)) : addDays(hobartNow().slice(0, 10), day);
+    const dayName = $('days').querySelector('.on')?.textContent || 'Today';
+    const longDate = valid ? new Date(valid + 'T12:00:00').toLocaleDateString('en-AU', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'}) : '';
+    const sub = source === 'archive' ? `Forecast day ${dayName} · TFS map issued ${$('date').value} ${$('run').options[$('run').selectedIndex]?.text || ''}` : `Forecast day ${dayName} · ${ov.note || 'Live TFS map'}`;
+    xBox(g, U0 * 12, U0 * 12, [[`Fire Danger Rating · ${longDate}`, 600, 22], [`${area.name} · ${sub}`, 400, 13]], U0, 'left');
+    xLegend(g, W - U0 * 12, U0 * 12, U0);
+    const mpp = 40075016.686 * Math.cos((area.n + area.s) / 2 * Math.PI / 180) / (256 * 2 ** z) / s;
+    xScale(g, U0 * 16, H - U0 * 74, mpp, U0, W);
+    xNorth(g, W - U0 * 30, H - U0 * 70, U0);
+    const made = new Date().toLocaleString('en-AU', {timeZone: 'Australia/Hobart', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit'});
+    xBox(g, U0 * 12, H - U0 * 12, [[`Unofficial — Tasmania AFDRS Dashboard (Bootleg/Unofficial). Check TFS for official ratings and warnings.`, 600, 10],
+      [`Ratings: TFS/BoM AFDRS map. ${xCredit()}. Made ${made}.`, 400, 9]], U0, 'left', true);
+    prog('Saving the image…');
+    const blob = await new Promise((res, rej) => { try { cv.toBlob(b => b ? res(b) : rej(new Error('The browser couldn’t make the image (too big for this device?).')), 'image/png'); } catch(e){ rej(e); } });
+    const name = xFile(`FDR ${area.name} ${valid || ''} ${dayName}`) + '.png';
+    xResult = {blob, name, url: URL.createObjectURL(blob), W, H, failed};
+    prog('');
+  } catch(e){
+    xResult = null;
+    const msg = e && e.name === 'SecurityError' ? 'This basemap’s server didn’t allow its tiles to be copied. Try another basemap.' : (e && e.message) || String(e);
+    xBusy = false; xRender(); $('xprog').innerHTML = `<span class="err">Couldn’t make the image.</span> ${esc(msg)}`; return;
+  }
+  xBusy = false; xRender();
+}
+function xShowResult(){
+  const r = xResult, mb = (r.blob.size / 1048576).toFixed(1), canShare = !!(navigator.canShare && navigator.canShare({files: [new File([r.blob], r.name, {type: 'image/png'})]}));
+  $('xres').innerHTML = `<div class="prev"><img src="${r.url}" alt="Preview of the exported map"></div>
+    <div class="note">${r.W} × ${r.H} px PNG, ${mb} MB${r.failed ? ` · <span class="err">${r.failed} map tiles didn’t load (shown grey)</span>` : ''}</div>
+    <div class="row">${canShare ? '<button type="button" class="pri" data-act="share">Share…</button>' : ''}<a class="act" href="${r.url}" download="${esc(r.name)}" style="text-align:center;text-decoration:none;color:inherit">Download</a></div>
+    <div class="note">WhatsApp: to keep full detail, send it as a <b>Document</b> (📎 → Document) or turn on <b>HD</b> when sending as a photo.</div>`;
+}
+async function xShare(){
+  const r = xResult; if(!r) return;
+  try { await navigator.share({files: [new File([r.blob], r.name, {type: 'image/png'})], title: r.name}); }
+  catch(e){ if(e.name !== 'AbortError') $('xprog').innerHTML = `<span class="err">Sharing didn’t work here.</span> Use Download instead.`; }
+}
+function xLabel(g, [x, y], text, U0, bg, fg){
+  g.font = `700 ${9 * U0}px system-ui,Segoe UI,Arial,sans-serif`; const w = g.measureText(text).width + 8 * U0, h = 13 * U0;
+  g.fillStyle = bg; g.strokeStyle = '#000'; g.lineWidth = .8 * U0; xRound(g, x - w / 2, y - h / 2, w, h, 3 * U0); g.fill(); g.stroke();
+  g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, x, y + .5 * U0); g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+}
+function xRound(g, x, y, w, h, r){ g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
+function xBox(g, x, y, lines, U0, align, fromBottom){             // white box with lines of [text, weight, size]
+  const pad = 7 * U0, gap = 3 * U0;
+  const ws = lines.map(([t, wt, sz]) => { g.font = `${wt} ${sz * U0}px system-ui,Segoe UI,Arial,sans-serif`; return g.measureText(t).width; });
+  const w = Math.max(...ws) + 2 * pad, h = lines.reduce((a, l) => a + l[2] * U0 * 1.2, 0) + gap * (lines.length - 1) + 2 * pad;
+  const top = fromBottom ? y - h : y;
+  g.save(); g.shadowColor = 'rgba(0,0,0,.3)'; g.shadowBlur = 4 * U0; g.fillStyle = 'rgba(255,255,255,.94)'; xRound(g, x, top, w, h, 5 * U0); g.fill(); g.restore();
+  let cy = top + pad; g.fillStyle = '#1b2430'; g.textBaseline = 'top';
+  lines.forEach(([t, wt, sz]) => { g.font = `${wt} ${sz * U0}px system-ui,Segoe UI,Arial,sans-serif`; g.fillText(t, x + pad, cy + sz * U0 * .1); cy += sz * U0 * 1.2 + gap; });
+  g.textBaseline = 'alphabetic';
+}
+function xLegend(g, right, y, U0){
+  const items = FDR.filter(f => f[0]), sz = 11 * U0, pad = 7 * U0, sw = 14 * U0, row = 17 * U0;
+  g.font = `600 ${sz}px system-ui,Segoe UI,Arial,sans-serif`;
+  const w = Math.max(...items.map(f => g.measureText(f[0]).width)) + sw + 3 * pad, h = items.length * row + 2 * pad, x = right - w;
+  g.save(); g.shadowColor = 'rgba(0,0,0,.3)'; g.shadowBlur = 4 * U0; g.fillStyle = 'rgba(255,255,255,.94)'; xRound(g, x, y, w, h, 5 * U0); g.fill(); g.restore();
+  items.forEach((f, i) => { const yy = y + pad + i * row;
+    g.fillStyle = f[2]; g.fillRect(x + pad, yy + 1.5 * U0, sw, sw - 3 * U0); g.strokeStyle = '#555'; g.lineWidth = .8 * U0; g.strokeRect(x + pad, yy + 1.5 * U0, sw, sw - 3 * U0);
+    g.fillStyle = '#1b2430'; g.textBaseline = 'middle'; g.fillText(f[0], x + 2 * pad + sw, yy + row / 2 - 1 * U0); });
+  g.textBaseline = 'alphabetic';
+}
+function xScale(g, x, y, mpp, U0, W){
+  const want = W * .18 * mpp, p = 10 ** Math.floor(Math.log10(want)), nice = [1, 2, 5, 10].map(k => k * p).filter(v => v <= want).pop() || p;
+  const len = nice / mpp, label = nice >= 1000 ? `${nice / 1000} km` : `${nice} m`, h = 5 * U0;
+  g.save(); g.shadowColor = 'rgba(255,255,255,.9)'; g.shadowBlur = 3 * U0;
+  g.fillStyle = 'rgba(255,255,255,.9)'; g.fillRect(x - 4 * U0, y - 17 * U0, len + 8 * U0, 26 * U0); g.restore();
+  g.fillStyle = '#1b2430'; g.fillRect(x, y, len / 2, h); g.strokeStyle = '#1b2430'; g.lineWidth = 1 * U0; g.strokeRect(x, y, len, h);
+  g.font = `600 ${10 * U0}px system-ui,Segoe UI,Arial,sans-serif`; g.fillText('0', x, y - 4 * U0); g.textAlign = 'right'; g.fillText(label, x + len, y - 4 * U0); g.textAlign = 'left';
+}
+function xNorth(g, x, y, U0){
+  const r = 13 * U0;
+  g.save(); g.fillStyle = 'rgba(255,255,255,.9)'; g.beginPath(); g.arc(x, y, r * 1.35, 0, 2 * Math.PI); g.fill();
+  g.fillStyle = '#1b2430'; g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r * .5, y + r * .7); g.lineTo(x, y + r * .35); g.lineTo(x - r * .5, y + r * .7); g.closePath(); g.fill();
+  g.font = `700 ${9 * U0}px system-ui,Segoe UI,Arial,sans-serif`; g.textAlign = 'center'; g.fillStyle = '#fff'; g.fillText('N', x, y + r * .25); g.restore();
+}
 
 loadDay(0);
 </script>
